@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './lib/api';
 import { useStoreData } from './lib/store';
+import { useBackClose } from './lib/backstack';
 import Sidebar from './components/Sidebar';
 import KpiGrid from './components/KpiGrid';
 import Toasts, { useToasts } from './components/Toasts';
@@ -26,13 +27,19 @@ const TITLES = {
   'users': ['Customers', 'Registered customer directory'],
 };
 
+// Each section has its own address (#orders), so refresh and Back keep your place
+const sectionFromHash = () => {
+  const name = window.location.hash.slice(1);
+  return Object.hasOwn(TITLES, name) ? name : 'overview';
+};
+
 export default function App() {
   const store = useStoreData();
   const { orders, products, users, categories, promotions, loadAll } = store;
   const { toasts, toast, dismiss } = useToasts();
 
-  const [section, setSection] = useState('overview');
-  const [navigated, setNavigated] = useState(false);
+  const [section, setSection] = useState(sectionFromHash);
+  const [navigated, setNavigated] = useState(() => Boolean(window.location.hash));
   const [search, setSearch] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [newCategoryId, setNewCategoryId] = useState('');
@@ -42,12 +49,16 @@ export default function App() {
   const [editing, setEditing] = useState(null);
   const savingCategory = useRef(false);
 
-  useEffect(() => { loadAll(); }, [loadAll]);
+  useEffect(() => {
+    loadAll();
+    if (sectionFromHash() === 'promotions') promotions.load();
+  }, [loadAll, promotions.load]);
 
   const pending = orders.list.filter((o) => ['pending', ''].includes((o.status || '').toLowerCase())).length;
 
   // Each section reloads its own data when opened
-  const show = (next) => {
+  const open = (next) => {
+    window.scrollTo(0, 0);
     setSection(next);
     setNavigated(true);
     setSearch('');
@@ -62,6 +73,28 @@ export default function App() {
     }[next];
     reload?.();
   };
+
+  const show = (next) => {
+    if (next !== sectionFromHash()) window.history.pushState(null, '', `#${next}`);
+    open(next);
+  };
+
+  // Back and forward buttons
+  const followAddress = useRef(null);
+  followAddress.current = () => {
+    if (sectionFromHash() !== section) open(sectionFromHash());
+  };
+  useEffect(() => {
+    const onPop = () => followAddress.current();
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Back also closes an open popup
+  useBackClose(categoryModal, () => setCategoryModal(false));
+  useBackClose(promoModal, () => setPromoModal(false));
+  useBackClose(Boolean(receipt), () => setReceipt(null));
+  useBackClose(Boolean(editing), () => setEditing(null));
 
   const createCategory = async (input) => {
     if (savingCategory.current) return null;
@@ -129,7 +162,9 @@ export default function App() {
         </div>
 
         <main className="content-container">
-          <KpiGrid orders={orders.list} pending={pending} products={products.list} users={users.list} />
+          {section === 'overview' && (
+            <KpiGrid orders={orders.list} pending={pending} products={products.list} users={users.list} />
+          )}
 
           {/* All sections stay mounted so filters and half-filled forms survive navigation */}
           <section {...view('overview')}>
